@@ -142,7 +142,7 @@ class ProductImport implements
             'harga_jual' => ['required', 'numeric', 'min:0'],
             'stok' => ['required', 'integer', 'min:0'],
             'stok_minimum' => ['required', 'integer', 'min:0'],
-            'tanggal_kadaluarsa' => ['nullable', 'date_format:Y-m-d'],
+            'tanggal_kadaluarsa' => ['nullable'],
             'deskripsi' => ['nullable', 'string'],
         ];
     }
