@@ -30,7 +30,7 @@ class PurchaseResource extends Resource
                 Forms\Components\Section::make('Informasi Pembelian')
                     ->schema([
                         Forms\Components\TextInput::make('invoice_number')
-                            ->default(fn () => 'PUR-' . strtoupper(Str::random(8)))
+                            ->default(fn() => 'PUR-' . strtoupper(Str::random(8)))
                             ->required()
                             ->unique(ignoreRecord: true)
                             ->maxLength(255)
@@ -61,7 +61,7 @@ class PurchaseResource extends Resource
                                     ->searchable()
                                     ->preload()
                                     ->required()
-                                    ->live()
+                                    ->live(onBlur: true) // CHANGED: hanya update saat blur, tidak setiap keystroke
                                     ->afterStateUpdated(function ($state, Forms\Set $set, Forms\Get $get) {
                                         if ($state) {
                                             $product = Product::find($state);
@@ -77,33 +77,38 @@ class PurchaseResource extends Resource
                                     ->numeric()
                                     ->required()
                                     ->default(1)
-                                    ->live()
+                                    ->minValue(1)
+                                    ->live(onBlur: true) // CHANGED: hanya update saat blur
                                     ->afterStateUpdated(function ($state, Forms\Set $set, Forms\Get $get) {
                                         $price = $get('price') ?: 0;
-                                        $set('subtotal', $price * $state);
+                                        $quantity = $state ?: 1;
+                                        $set('subtotal', $price * $quantity);
                                     })
                                     ->label('Jumlah'),
                                 Forms\Components\TextInput::make('price')
                                     ->numeric()
                                     ->required()
                                     ->prefix('Rp')
-                                    ->live()
+                                    ->live(onBlur: true) // CHANGED: hanya update saat blur
                                     ->afterStateUpdated(function ($state, Forms\Set $set, Forms\Get $get) {
                                         $quantity = $get('quantity') ?: 1;
-                                        $set('subtotal', $state * $quantity);
+                                        $price = $state ?: 0;
+                                        $set('subtotal', $price * $quantity);
                                     })
                                     ->label('Harga'),
                                 Forms\Components\TextInput::make('subtotal')
                                     ->numeric()
-                                    ->disabled()
+                                    ->readOnly() // CHANGED: dari disabled ke readOnly
                                     ->prefix('Rp')
-                                    ->label('Subtotal'),
+                                    ->label('Subtotal')
+                                    ->dehydrated() // ADDED: pastikan nilai tetap dikirim ke backend
+                                    ->default(0),
                             ])
                             ->columns(4)
                             ->defaultItems(1)
                             ->minItems(1)
                             ->collapsible()
-                            ->itemLabel(fn (array $state): ?string => Product::find($state['product_id'])?->name ?? null)
+                            ->itemLabel(fn(array $state): ?string => Product::find($state['product_id'])?->name ?? null)
                             ->label('Item'),
                     ]),
             ]);
@@ -155,11 +160,11 @@ class PurchaseResource extends Resource
                         return $query
                             ->when(
                                 $data['from'],
-                                fn (Builder $query, $date): Builder => $query->whereDate('purchase_date', '>=', $date),
+                                fn(Builder $query, $date): Builder => $query->whereDate('purchase_date', '>=', $date),
                             )
                             ->when(
                                 $data['until'],
-                                fn (Builder $query, $date): Builder => $query->whereDate('purchase_date', '<=', $date),
+                                fn(Builder $query, $date): Builder => $query->whereDate('purchase_date', '<=', $date),
                             );
                     }),
             ])

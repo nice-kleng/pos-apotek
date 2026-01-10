@@ -31,7 +31,6 @@ class PosPage extends Page
     public $total = 0;
     public $change = 0;
     public $showPaymentModal = false;
-    public $paymentInput = ''; // For numpad input
 
     public function mount(): void
     {
@@ -134,6 +133,12 @@ class PosPage extends Page
         $this->updateCart();
     }
 
+    public function updatedPaid(): void
+    {
+        $this->paid = max(0, $this->paid);
+        $this->calculateChange();
+    }
+
     public function calculateChange(): void
     {
         $this->change = max(0, $this->paid - $this->total);
@@ -145,7 +150,6 @@ class PosPage extends Page
         $this->discount = 0;
         $this->tax = 0;
         $this->paid = 0;
-        $this->paymentInput = '';
         $this->updateCart();
     }
 
@@ -157,7 +161,6 @@ class PosPage extends Page
         }
 
         $this->showPaymentModal = true;
-        $this->paymentInput = '';
         $this->paid = 0;
     }
 
@@ -166,33 +169,72 @@ class PosPage extends Page
         $this->showPaymentModal = false;
         $this->paid = 0;
         $this->change = 0;
-        $this->paymentInput = '';
     }
 
-    // Numpad actions
-    public function numpadPress($value): void
-    {
-        if ($value === 'clear') {
-            $this->paymentInput = '';
-            $this->paid = 0;
-        } elseif ($value === 'backspace') {
-            $this->paymentInput = substr($this->paymentInput, 0, -1);
-            $this->paid = $this->paymentInput ? (float)$this->paymentInput : 0;
-        } elseif ($value === 'exact') {
-            $this->paymentInput = (string)$this->total;
-            $this->paid = $this->total;
-        } else {
-            // Prevent multiple dots
-            if ($value === '.' && strpos($this->paymentInput, '.') !== false) {
-                return;
-            }
+    // public function processSale(): void
+    // {
+    //     if (empty($this->cart)) {
+    //         $this->dispatch('notify', type: 'error', message: 'Keranjang kosong');
+    //         return;
+    //     }
 
-            $this->paymentInput .= $value;
-            $this->paid = (float)$this->paymentInput;
-        }
+    //     if ($this->paid < $this->total) {
+    //         $this->dispatch('notify', type: 'error', message: 'Pembayaran tidak mencukupi');
+    //         return;
+    //     }
 
-        $this->calculateChange();
-    }
+    //     // Validate stock and expiry
+    //     foreach ($this->cart as $item) {
+    //         $product = Product::find($item['product_id']);
+
+    //         if ($product->stock < $item['quantity']) {
+    //             $this->dispatch('notify', type: 'error', message: "Stok {$product->name} tidak mencukupi");
+    //             return;
+    //         }
+
+    //         if ($product->isExpired()) {
+    //             $this->dispatch('notify', type: 'error', message: "{$product->name} sudah kadaluarsa");
+    //             return;
+    //         }
+    //     }
+
+    //     // Create sale
+    //     $sale = Sale::create([
+    //         'invoice_number' => 'INV-' . now()->format('Ymd') . '-' . strtoupper(Str::random(6)),
+    //         'user_id' => auth()->id(),
+    //         'sale_date' => now(),
+    //         'subtotal' => $this->subtotal,
+    //         'discount' => $this->discount,
+    //         'tax' => $this->tax,
+    //         'total' => $this->total,
+    //         'paid' => $this->paid,
+    //         'change' => $this->change,
+    //     ]);
+
+    //     // Create sale items and update stock
+    //     foreach ($this->cart as $item) {
+    //         SaleItem::create([
+    //             'sale_id' => $sale->id,
+    //             'product_id' => $item['product_id'],
+    //             'quantity' => $item['quantity'],
+    //             'price' => $item['price'],
+    //             'subtotal' => $item['subtotal'],
+    //         ]);
+
+    //         // Decrease stock
+    //         $product = Product::find($item['product_id']);
+    //         $product->decrement('stock', $item['quantity']);
+    //     }
+
+    //     $this->dispatch('notify', type: 'success', message: 'Transaksi berhasil!');
+    //     $this->dispatch('sale-completed', saleId: $sale->id);
+
+    //     // Auto print receipt
+    //     $this->dispatch('print-receipt', saleId: $sale->id);
+
+    //     $this->closePaymentModal();
+    //     $this->clearCart();
+    // }
 
     public function processSale(): void
     {
@@ -250,7 +292,11 @@ class PosPage extends Page
         }
 
         $this->dispatch('notify', type: 'success', message: 'Transaksi berhasil!');
+
+        // Dispatch events dengan format yang benar
         $this->dispatch('sale-completed', saleId: $sale->id);
+        $this->dispatch('print-receipt', saleId: $sale->id);
+
         $this->closePaymentModal();
         $this->clearCart();
     }
