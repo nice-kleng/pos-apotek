@@ -13,13 +13,15 @@ use Maatwebsite\Excel\Concerns\WithChunkReading;
 use Maatwebsite\Excel\Concerns\SkipsEmptyRows;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
+use PhpOffice\PhpSpreadsheet\Shared\Date;
+use Carbon\Carbon;
 
 class ProductImport implements
     ToModel,
     WithHeadingRow,
     WithValidation,
     SkipsOnFailure,
-    SkipsEmptyRows,  // ✅ TAMBAH INI
+    SkipsEmptyRows,
     WithChunkReading
 {
     use SkipsFailures;
@@ -32,7 +34,7 @@ class ProductImport implements
     public function model(array $row)
     {
         try {
-            // ✅ TAMBAH: Skip jika semua field kosong atau null
+            // Skip jika semua field kosong atau null
             $isEmpty = empty(array_filter($row, function ($value) {
                 return !is_null($value) && $value !== '';
             }));
@@ -42,7 +44,7 @@ class ProductImport implements
                 return null;
             }
 
-            // ✅ TAMBAH: Skip jika nama_produk kosong (field wajib)
+            // Skip jika nama_produk kosong (field wajib)
             if (empty($row['nama_produk']) || trim($row['nama_produk']) === '') {
                 Log::info('Skipping row - empty nama_produk', ['row' => $row]);
                 return null;
@@ -50,6 +52,14 @@ class ProductImport implements
 
             // Debug: Log row data untuk troubleshooting
             Log::info('Processing row', ['row' => $row]);
+
+            // ✅ KONVERSI TANGGAL EXCEL
+            $expiryDate = $this->parseExcelDate($row['tanggal_kadaluarsa'] ?? null);
+
+            Log::info('Date conversion', [
+                'original' => $row['tanggal_kadaluarsa'] ?? null,
+                'converted' => $expiryDate
+            ]);
 
             // Find or create category
             $category = null;
@@ -71,9 +81,11 @@ class ProductImport implements
             }
 
             if (!$product && !empty($row['barcode'])) {
-                $product = Product::where('barcode', $row['barcode'])->first();
+                // ✅ Convert barcode to string jika numeric
+                $barcode = is_numeric($row['barcode']) ? (string)$row['barcode'] : $row['barcode'];
+                $product = Product::where('barcode', $barcode)->first();
                 if ($product) {
-                    Log::info('Product found by barcode', ['barcode' => $row['barcode']]);
+                    Log::info('Product found by barcode', ['barcode' => $barcode]);
                 }
             }
 
@@ -81,13 +93,13 @@ class ProductImport implements
             $productData = [
                 'name' => trim($row['nama_produk']),
                 'code' => !empty($row['kode_produk']) ? trim($row['kode_produk']) : null,
-                'barcode' => !empty($row['barcode']) ? trim($row['barcode']) : null,
+                'barcode' => !empty($row['barcode']) ? (is_numeric($row['barcode']) ? (string)$row['barcode'] : trim($row['barcode'])) : null,
                 'category_id' => $category?->id,
                 'purchase_price' => isset($row['harga_beli']) ? (float)$row['harga_beli'] : 0,
                 'selling_price' => isset($row['harga_jual']) ? (float)$row['harga_jual'] : 0,
                 'stock' => isset($row['stok']) ? (int)$row['stok'] : 0,
                 'min_stock' => isset($row['stok_minimum']) ? (int)$row['stok_minimum'] : 0,
-                'expiry_date' => !empty($row['tanggal_kadaluarsa']) ? $row['tanggal_kadaluarsa'] : null,
+                'expiry_date' => $expiryDate,  // ✅ Gunakan tanggal yang sudah dikonversi
                 'description' => !empty($row['deskripsi']) ? trim($row['deskripsi']) : null,
                 'is_active' => true,
             ];
@@ -131,18 +143,52 @@ class ProductImport implements
         }
     }
 
+    /**
+     * ✅ PARSE EXCEL DATE
+     * Convert Excel serial number atau string date ke format Y-m-d
+     */
+    private function parseExcelDate($value)
+    {
+        if (empty($value)) {
+            return null;
+        }
+
+        try {
+            // Jika sudah berupa string dengan format Y-m-d
+            if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
+                return $value;
+            }
+
+            // Jika berupa numeric (Excel serial date)
+            if (is_numeric($value)) {
+                // Convert Excel serial number to Carbon date
+                $date = Date::excelToDateTimeObject($value);
+                return $date->format('Y-m-d');
+            }
+
+            // Jika format lain, coba parse dengan Carbon
+            return Carbon::parse($value)->format('Y-m-d');
+        } catch (\Exception $e) {
+            Log::warning('Failed to parse date', [
+                'value' => $value,
+                'error' => $e->getMessage()
+            ]);
+            return null;
+        }
+    }
+
     public function rules(): array
     {
         return [
             'nama_produk' => ['required', 'string', 'max:255'],
             'kode_produk' => ['nullable', 'string', 'max:255'],
-            'barcode' => ['nullable', 'max:255'],  // ✅ NULLABLE
+            'barcode' => ['nullable'], // ✅ Hilangkan validasi string karena bisa numeric dari Excel
             'kategori' => ['nullable', 'max:255'],
             'harga_beli' => ['required', 'numeric', 'min:0'],
             'harga_jual' => ['required', 'numeric', 'min:0'],
             'stok' => ['required', 'integer', 'min:0'],
             'stok_minimum' => ['required', 'integer', 'min:0'],
-            'tanggal_kadaluarsa' => ['nullable'],
+            'tanggal_kadaluarsa' => ['nullable'], // ✅ Hilangkan validasi format karena akan dihandle di parseExcelDate
             'deskripsi' => ['nullable', 'string'],
         ];
     }
@@ -164,11 +210,9 @@ class ProductImport implements
             'stok_minimum.required' => 'Stok minimum wajib diisi',
             'stok_minimum.integer' => 'Stok minimum harus berupa angka bulat',
             'stok_minimum.min' => 'Stok minimum tidak boleh negatif',
-            'tanggal_kadaluarsa.date_format' => 'Format tanggal harus YYYY-MM-DD (contoh: 2025-12-31)',
         ];
     }
 
-    // ✅ TAMBAH: Prepares rows untuk validasi
     public function prepareForValidation($data, $index)
     {
         // Skip validasi untuk baris kosong
@@ -208,9 +252,6 @@ class ProductImport implements
         return $this->createdCount;
     }
 
-    /**
-     * Specify which row is the heading row
-     */
     public function headingRow(): int
     {
         return 1;
